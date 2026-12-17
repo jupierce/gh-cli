@@ -2,6 +2,7 @@ package checks
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
@@ -146,7 +147,7 @@ func Test_checksRun(t *testing.T) {
 			httpStubs: func(reg *httpmock.Registry) {
 				reg.Register(
 					httpmock.GraphQL(`query PullRequestStatusChecks\b`),
-					httpmock.StringResponse(`{"data":{"node":{}}}`),
+					httpmock.StringResponse(`{"data":{"repository":{"pullRequest":{}}}}`),
 				)
 			},
 			wantOut: "",
@@ -158,7 +159,7 @@ func Test_checksRun(t *testing.T) {
 			httpStubs: func(reg *httpmock.Registry) {
 				reg.Register(
 					httpmock.GraphQL(`query PullRequestStatusChecks\b`),
-					httpmock.StringResponse(`{"data":{"node":{"statusCheckRollup":{"nodes":[{"commit":{"oid": "abc"}}]}}}}`),
+					httpmock.StringResponse(`{"data":{"repository":{"pullRequest":{"statusCheckRollup":{"nodes":[{"commit":{"oid": "abc"}}]}}}}}`),
 				)
 			},
 			wantOut: "",
@@ -329,7 +330,7 @@ func Test_checksRun(t *testing.T) {
 			httpStubs: func(reg *httpmock.Registry) {
 				reg.Register(
 					httpmock.GraphQL(`query PullRequestStatusChecks\b`),
-					httpmock.StringResponse(`{"data":{"node":{}}}`),
+					httpmock.StringResponse(`{"data":{"repository":{"pullRequest":{}}}}`),
 				)
 			},
 			wantOut: "",
@@ -340,7 +341,7 @@ func Test_checksRun(t *testing.T) {
 			httpStubs: func(reg *httpmock.Registry) {
 				reg.Register(
 					httpmock.GraphQL(`query PullRequestStatusChecks\b`),
-					httpmock.StringResponse(`{"data":{"node":{"statusCheckRollup":{"nodes":[{"commit":{"oid": "abc"}}]}}}}`),
+					httpmock.StringResponse(`{"data":{"repository":{"pullRequest":{"statusCheckRollup":{"nodes":[{"commit":{"oid": "abc"}}]}}}}}`),
 				)
 			},
 			wantOut: "",
@@ -614,6 +615,60 @@ func Test_checksRun(t *testing.T) {
 			assert.Equal(t, tt.wantOut, stdout.String())
 		})
 	}
+}
+
+// A workspace gateway authorizes reads by repository and refuses node(id:), so
+// every page addresses the pull request as repository/pullRequest(number).
+func Test_checksRun_queriesPullRequestByRepository(t *testing.T) {
+	ios, _, stdout, _ := iostreams.Test()
+	reg := &httpmock.Registry{}
+	defer reg.Verify(t)
+
+	page := func(check string, hasNextPage bool, endCursor string) string {
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"statusCheckRollup":{"nodes":[{"commit":{"oid":"abc",
+			"statusCheckRollup":{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}}}]}}}}}`,
+			check, hasNextPage, endCursor)
+	}
+	assertQuery := func(wantCursor any) func(string, map[string]any) {
+		return func(query string, vars map[string]any) {
+			assert.Contains(t, query, "repository(owner: $owner, name: $repo)")
+			assert.Contains(t, query, "pullRequest(number: $number)")
+			assert.Contains(t, query, "isRequired(pullRequestNumber: $number)")
+			assert.NotContains(t, query, "node(")
+			assert.NotContains(t, query, "pullRequestId")
+			assert.Equal(t, "OWNER", vars["owner"])
+			assert.Equal(t, "REPO", vars["repo"])
+			assert.Equal(t, float64(123), vars["number"])
+			assert.NotContains(t, vars, "id")
+			assert.Equal(t, wantCursor, vars["endCursor"])
+		}
+	}
+	reg.Register(
+		httpmock.GraphQL(`query PullRequestStatusChecks\b`),
+		httpmock.GraphQLQuery(page(`{"__typename":"CheckRun","name":"required tests","status":"COMPLETED","conclusion":"FAILURE",
+			"startedAt":"2020-08-27T18:58:46Z","completedAt":"2020-08-27T19:00:12Z","detailsUrl":"sweet link","isRequired":true}`, true, "page2"),
+			assertQuery(nil)),
+	)
+	reg.Register(
+		httpmock.GraphQL(`query PullRequestStatusChecks\b`),
+		httpmock.GraphQLQuery(page(`{"__typename":"StatusContext","context":"optional status","state":"SUCCESS",
+			"targetUrl":"sweet link","isRequired":false}`, false, ""),
+			assertQuery("page2")),
+	)
+
+	err := checksRun(&ChecksOptions{
+		HttpClient: func() (*http.Client, error) {
+			return &http.Client{Transport: reg}, nil
+		},
+		IO:          ios,
+		SelectorArg: "123",
+		Finder:      shared.NewMockFinder("123", &api.PullRequest{ID: "PR_123", Number: 123, HeadRefName: "trunk"}, ghrepo.New("OWNER", "REPO")),
+		Detector:    &fd.EnabledDetectorMock{},
+		Required:    true,
+	})
+
+	assert.EqualError(t, err, "SilentError")
+	assert.Equal(t, "required tests\tfail\t1m26s\tsweet link\t\n", stdout.String())
 }
 
 func TestChecksRun_web(t *testing.T) {

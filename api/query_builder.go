@@ -267,7 +267,10 @@ func StatusCheckRollupGraphQLWithoutCountByState(after string) string {
 	}`), afterClause)
 }
 
-func RequiredStatusCheckRollupGraphQL(prID, after string, includeEvent bool) string {
+// RequiredStatusCheckRollupGraphQL selects the latest commit's checks. prNumber is
+// the pull request's number in the repository being queried; isRequired takes it
+// instead of a node ID so the query names only that repository.
+func RequiredStatusCheckRollupGraphQL(prNumber, after string, includeEvent bool) string {
 	var afterClause string
 	if after != "" {
 		afterClause = ",after:" + after
@@ -290,7 +293,7 @@ func RequiredStatusCheckRollupGraphQL(prID, after string, includeEvent bool) str
 								targetUrl,
 								createdAt,
 								description,
-								isRequired(pullRequestId: %[2]s)
+								isRequired(pullRequestNumber: %[2]s)
 							},
 							...on CheckRun {
 								name,
@@ -300,7 +303,7 @@ func RequiredStatusCheckRollupGraphQL(prID, after string, includeEvent bool) str
 								startedAt,
 								completedAt,
 								detailsUrl,
-								isRequired(pullRequestId: %[2]s)
+								isRequired(pullRequestNumber: %[2]s)
 							}
 						},
 						pageInfo{hasNextPage,endCursor}
@@ -308,7 +311,7 @@ func RequiredStatusCheckRollupGraphQL(prID, after string, includeEvent bool) str
 				}
 			}
 		}
-	}`), afterClause, prID, eventField)
+	}`), afterClause, prNumber, eventField)
 }
 
 var sharedIssuePRFields = []string{

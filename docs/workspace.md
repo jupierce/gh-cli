@@ -2,7 +2,7 @@
 
 This fork adds an opt-in client for a credential-holding workspace manager.
 Base: upstream **v2.103.2**, commit `4f2cfe92e3499f8581bf39db77e0a1431fa7b55c`.
-Patch revision: **chai.2**. Wire protocol: **chai.github-proxy/v1**.
+Patch revision: **chai.4**. Wire protocol: **chai.github-proxy/v1**.
 The manager gateway is a separate implementation; these patches alone do not
 enable the feature in a deployed workspace.
 
@@ -50,6 +50,11 @@ separate from repository content. Explicit JSON field selections are preserved
 and validated by the gateway.
 Default PR previews use the team's `combinedSlug` to preserve its full `org/team`
 identity without the `read:org` scope required by a separate organization lookup.
+`pr checks` reads a pull request through `repository(owner:,name:)` and
+`pullRequest(number:)`, and asks `isRequired(pullRequestNumber:)`, rather than
+`node(id:)` and `pullRequestId`: a node ID names no repository for the gateway to
+authorize. This applies with and without a workspace; output, `--required`,
+`--watch`, `--json` and exit codes are unchanged.
 
 | Commands | Workspace behavior |
 | --- | --- |

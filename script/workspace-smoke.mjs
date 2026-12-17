@@ -52,6 +52,16 @@ const server=http.createServer(async(req,res)=>{
       const key=body.query.includes('PullRequestProjectItems')?'pullRequest':'issue';
       res.end(JSON.stringify({data:{repository:{[key]:{projectItems:{totalCount:0,nodes:[],pageInfo:{hasNextPage:false,endCursor:''}}}}}}));return;
     }
+    if(/^query PullRequest_fields/.test(body.query)) {
+      // Feature probes: answer each aliased __type with no optional fields.
+      res.end(JSON.stringify({data:Object.fromEntries([...body.query.matchAll(/(\w+): __type\(/g)].map(m=>[m[1],{fields:[]}]))}));return;
+    }
+    if(body.query.includes('PullRequestStatusChecks')) {
+      assert.deepEqual([body.variables.owner,body.variables.repo,body.variables.number],['acme','project',42]);
+      const contexts={nodes:[{__typename:'CheckRun',name:'unit',status:'COMPLETED',conclusion:'SUCCESS',startedAt:'2026-10-24T00:00:00Z',
+        completedAt:'2026-10-24T00:01:00Z',detailsUrl:'https://example.invalid/unit',isRequired:true}],pageInfo:{hasNextPage:false,endCursor:''}};
+      res.end(JSON.stringify({data:{repository:{pullRequest:{statusCheckRollup:{nodes:[{commit:{oid:'abc',statusCheckRollup:{contexts}}}]}}}}}));return;
+    }
     const pr={id:'PR_42',number:42,title:'Fixture PR',body:'Fixture body',state:'OPEN',url:'https://github.com/acme/project/pull/42',
       headRefName:'topic',baseRefName:'main',isCrossRepository:false,headRepositoryOwner:{login:'acme'},
       headRepository:{id:'R_1',name:'project',nameWithOwner:'acme/project',owner:{login:'acme'}},
@@ -92,6 +102,8 @@ try {
     ['implicit repo',['pr','view','42','--json','number,title']],
     ['PR preview',['pr','view','42']],
     ['issue preview',['issue','view','42']],
+    ['PR checks',['pr','checks','42']],
+    ['PR checks JSON',['pr','checks','42','--required','--json','name,bucket']],
     ['auth status',['auth','status','--json','hosts']],
     ['PR create',['pr','create','--head','acme:topic','--base','main','--title','Test','--body','Body']],
     ['issue create',['issue','create','--title','Test','--body','Body']],
@@ -104,6 +116,12 @@ try {
   for(const [label,args] of commands) {
     const r=await run(label,gh,args);
     assert.equal(r.code,0,`${label}: ${r.stderr}`);
+    if (label.startsWith('PR checks')) {
+      for (const request of r.requests.filter(r=>r.path==='/graphql')) {
+        assert.ok(!/\bnode\s*\(/.test(request.body.query), 'workspace reads must name a repository, not a node ID');
+      }
+      assert.match(r.stdout, /unit/);
+    }
     if (label.endsWith('preview')) {
       for (const request of r.requests.filter(r=>r.path==='/graphql')) {
         assert.ok(!/projectItems|projectCards/.test(request.body.query), 'workspace previews must not request project data');

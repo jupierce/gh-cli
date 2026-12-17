@@ -258,20 +258,26 @@ func populateStatusChecks(client *http.Client, repo ghrepo.Interface, pr *api.Pu
 	apiClient := api.NewClientFromHTTP(client)
 
 	type response struct {
-		Node *api.PullRequest
+		Repository struct {
+			PullRequest *api.PullRequest
+		}
 	}
 
+	// Address the pull request through its repository, not node(id:): a
+	// workspace gateway authorizes reads by the repository a query names.
 	query := fmt.Sprintf(`
-	query PullRequestStatusChecks($id: ID!, $endCursor: String) {
-		node(id: $id) {
-			...on PullRequest {
+	query PullRequestStatusChecks($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+		repository(owner: $owner, name: $repo) {
+			pullRequest(number: $number) {
 				%s
 			}
 		}
-	}`, api.RequiredStatusCheckRollupGraphQL("$id", "$endCursor", includeEvent))
+	}`, api.RequiredStatusCheckRollupGraphQL("$number", "$endCursor", includeEvent))
 
 	variables := map[string]any{
-		"id": pr.ID,
+		"owner":  repo.RepoOwner(),
+		"repo":   repo.RepoName(),
+		"number": pr.Number,
 	}
 
 	statusCheckRollup := api.CheckContexts{}
@@ -283,11 +289,11 @@ func populateStatusChecks(client *http.Client, repo ghrepo.Interface, pr *api.Pu
 			return nil, checkCounts{}, err
 		}
 
-		if len(resp.Node.StatusCheckRollup.Nodes) == 0 {
+		if len(resp.Repository.PullRequest.StatusCheckRollup.Nodes) == 0 {
 			return nil, checkCounts{}, errors.New("no commit found on the pull request")
 		}
 
-		result := resp.Node.StatusCheckRollup.Nodes[0].Commit.StatusCheckRollup.Contexts
+		result := resp.Repository.PullRequest.StatusCheckRollup.Nodes[0].Commit.StatusCheckRollup.Contexts
 		statusCheckRollup.Nodes = append(
 			statusCheckRollup.Nodes,
 			result.Nodes...,
